@@ -817,7 +817,16 @@ JUNDAKEYJUNDAKEYJUNDAKEY
 		},
 	}
 
-	resources := []runtime.Object{instance1, instance2, instance3, instance4, instance5, instance6, certFlavor, secret1, secret2, secret3}
+	instance7 := newEmptyRpaasInstance()
+	instance7.Name = "cert-manager-only-instance"
+	instance7.Spec.Flavors = []string{"cert-flavor"}
+	instance7.Spec.DynamicCertificates = &v1alpha1.DynamicCertificates{
+		CertManagerRequests: []v1alpha1.CertManager{
+			{Name: "managed", Issuer: "my-issuer", DNSNames: []string{"rpaas-operator.io"}},
+		},
+	}
+
+	resources := []runtime.Object{instance1, instance2, instance3, instance4, instance5, instance6, instance7, certFlavor, secret1, secret2, secret3}
 
 	tests := map[string]struct {
 		certName      string
@@ -839,6 +848,18 @@ JUNDAKEYJUNDAKEYJUNDAKEY
 
 		"certificate managed by cert-manager through flavor": {
 			instanceName:  "cert-flavor-instance",
+			certName:      "rpaas-operator.io",
+			expectedError: `certificate "rpaas-operator.io" is managed by cert-manager through flavor "cert-flavor": remove it from the flavor`,
+		},
+
+		"certificate managed by cert-manager on instance without manual certificates": {
+			instanceName:  "cert-manager-only-instance",
+			certName:      "managed",
+			expectedError: `certificate "managed" is managed by cert-manager: remove it using the cert-manager option`,
+		},
+
+		"certificate managed by cert-manager through flavor on instance without manual certificates": {
+			instanceName:  "cert-manager-only-instance",
 			certName:      "rpaas-operator.io",
 			expectedError: `certificate "rpaas-operator.io" is managed by cert-manager through flavor "cert-flavor": remove it from the flavor`,
 		},

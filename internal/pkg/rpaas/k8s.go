@@ -954,12 +954,10 @@ func (m *k8sRpaasManager) DeleteCertificate(ctx context.Context, instanceName, n
 		return err
 	}
 
-	if len(instance.Spec.TLS) == 0 {
-		return &NotFoundError{Msg: fmt.Sprintf("no certificate bound to instance %q", instanceName)}
-	}
-
 	name = certificateName(name)
 
+	// NOTE: certificates managed by cert-manager are not in the instance TLS spec,
+	// so they must be checked before the empty TLS one.
 	if hasCertManagerRequest(instance, name) {
 		return &ValidationError{Msg: fmt.Sprintf("certificate %q is managed by cert-manager: remove it using the cert-manager option", name)}
 	}
@@ -971,6 +969,10 @@ func (m *k8sRpaasManager) DeleteCertificate(ctx context.Context, instanceName, n
 
 	if flavor != "" {
 		return &ValidationError{Msg: fmt.Sprintf("certificate %q is managed by cert-manager through flavor %q: remove it from the flavor", name, flavor)}
+	}
+
+	if len(instance.Spec.TLS) == 0 {
+		return &NotFoundError{Msg: fmt.Sprintf("no certificate bound to instance %q", instanceName)}
 	}
 
 	exists, err := certificates.ManualCertificateExists(ctx, m.cli, instance, name)
