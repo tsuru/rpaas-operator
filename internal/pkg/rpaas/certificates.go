@@ -311,16 +311,60 @@ func (m *k8sRpaasManager) flavorWithCertManagerRequest(ctx context.Context, inst
 		return "", err
 	}
 
+	// NOTE: following the controller merge order, default flavors first and then
+	// the instance ones.
+	var applied []v1alpha1.RpaasFlavor
 	for _, flavor := range flavors.Items {
-		if !flavor.Spec.Default && !slices.Contains(instance.Spec.Flavors, flavor.Name) {
+		if flavor.Spec.Default {
+			applied = append(applied, flavor)
+		}
+	}
+
+	for _, flavorName := range instance.Spec.Flavors {
+		i := slices.IndexFunc(flavors.Items, func(f v1alpha1.RpaasFlavor) bool {
+			return f.Name == flavorName && !f.Spec.Default
+		})
+
+		if i >= 0 {
+			applied = append(applied, flavors.Items[i])
+		}
+	}
+
+	// NOTE: requests in the list are appended on merge, while the singular one
+	// has its fields overridden by the last flavor setting them.
+	var singular v1alpha1.CertManager
+	if instance.Spec.DynamicCertificates != nil && instance.Spec.DynamicCertificates.CertManager != nil {
+		singular = *instance.Spec.DynamicCertificates.CertManager
+	}
+
+	var singularFlavor string
+	for _, flavor := range applied {
+		if flavor.Spec.InstanceTemplate == nil || flavor.Spec.InstanceTemplate.DynamicCertificates == nil {
 			continue
 		}
 
-		for _, req := range flavor.Spec.InstanceTemplate.CertManagerRequests(instance.Name) {
+		dc := flavor.Spec.InstanceTemplate.DynamicCertificates
+		if req := dc.CertManager; req != nil {
+			if req.Name != "" {
+				singular.Name = req.Name
+			}
+
+			if req.Issuer != "" {
+				singular.Issuer = req.Issuer
+			}
+
+			singularFlavor = flavor.Name
+		}
+
+		for _, req := range dc.CertManagerRequests {
 			if req.RequiredName() == name {
 				return flavor.Name, nil
 			}
 		}
+	}
+
+	if singularFlavor != "" && singular.RequiredName() == name {
+		return singularFlavor, nil
 	}
 
 	return "", nil

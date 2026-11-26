@@ -794,7 +794,30 @@ JUNDAKEYJUNDAKEYJUNDAKEY
 		},
 	}
 
-	resources := []runtime.Object{instance1, instance2, instance3, instance4, instance5, secret1, secret2, secret3}
+	instance6 := newEmptyRpaasInstance()
+	instance6.Name = "cert-flavor-instance"
+	instance6.Spec.Flavors = []string{"cert-flavor"}
+	instance6.Spec.TLS = []nginxv1alpha1.NginxTLS{
+		{SecretName: "another-instance-certs-01"},
+	}
+
+	certFlavor := &v1alpha1.RpaasFlavor{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "cert-flavor",
+			Namespace: instance6.Namespace,
+		},
+		Spec: v1alpha1.RpaasFlavorSpec{
+			InstanceTemplate: &v1alpha1.RpaasInstanceSpec{
+				DynamicCertificates: &v1alpha1.DynamicCertificates{
+					CertManagerRequests: []v1alpha1.CertManager{
+						{Name: "rpaas-operator.io", Issuer: "my-issuer", DNSNames: []string{"rpaas-operator.io"}},
+					},
+				},
+			},
+		},
+	}
+
+	resources := []runtime.Object{instance1, instance2, instance3, instance4, instance5, instance6, certFlavor, secret1, secret2, secret3}
 
 	tests := map[string]struct {
 		certName      string
@@ -812,6 +835,12 @@ JUNDAKEYJUNDAKEYJUNDAKEY
 			instanceName:  "cert-manager-instance",
 			certName:      "managed",
 			expectedError: `certificate "managed" is managed by cert-manager: remove it using the cert-manager option`,
+		},
+
+		"certificate managed by cert-manager through flavor": {
+			instanceName:  "cert-flavor-instance",
+			certName:      "rpaas-operator.io",
+			expectedError: `certificate "rpaas-operator.io" is managed by cert-manager through flavor "cert-flavor": remove it from the flavor`,
 		},
 
 		"instance not found": {
@@ -1113,6 +1142,42 @@ x2cJyBkkBQV9WB34oGtnZzQ0nKtzsY6FVlNGSeyCJ3OD2dHXO5komJY=
 				Flavors: []string{"cert-flavor"},
 			},
 		},
+		&v1alpha1.RpaasFlavor{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "default-cert-flavor",
+				Namespace: "rpaasv2",
+			},
+			Spec: v1alpha1.RpaasFlavorSpec{
+				Default: true,
+				InstanceTemplate: &v1alpha1.RpaasInstanceSpec{
+					DynamicCertificates: &v1alpha1.DynamicCertificates{
+						CertManager: &v1alpha1.CertManager{Name: "old.example.com", Issuer: "my-issuer"},
+					},
+				},
+			},
+		},
+		&v1alpha1.RpaasFlavor{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "override-cert-flavor",
+				Namespace: "rpaasv2",
+			},
+			Spec: v1alpha1.RpaasFlavorSpec{
+				InstanceTemplate: &v1alpha1.RpaasInstanceSpec{
+					DynamicCertificates: &v1alpha1.DynamicCertificates{
+						CertManager: &v1alpha1.CertManager{Name: "new.example.com"},
+					},
+				},
+			},
+		},
+		&v1alpha1.RpaasInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "my-instance-8",
+				Namespace: "rpaasv2",
+			},
+			Spec: v1alpha1.RpaasInstanceSpec{
+				Flavors: []string{"override-cert-flavor"},
+			},
+		},
 	}
 
 	tests := map[string]struct {
@@ -1161,6 +1226,26 @@ x2cJyBkkBQV9WB34oGtnZzQ0nKtzsY6FVlNGSeyCJ3OD2dHXO5komJY=
 			certificateName: "rpaas-operator.io",
 			certificate:     rsaCertificate,
 			expectedError:   `certificate "rpaas-operator.io" is managed by cert-manager through flavor "cert-flavor" and cannot be replaced by a manual one`,
+		},
+
+		"replacing a cert-manager certificate requested by a flavor overriding the default one": {
+			instanceName:    "my-instance-8",
+			certificateName: "new.example.com",
+			certificate:     rsaCertificate,
+			expectedError:   `certificate "new.example.com" is managed by cert-manager through flavor "override-cert-flavor" and cannot be replaced by a manual one`,
+		},
+
+		"setting certificate with a name overridden from a default flavor": {
+			instanceName:    "my-instance-8",
+			certificateName: "old.example.com",
+			certificate:     rsaCertificate,
+			assert: func(t *testing.T, c client.Client) {
+				var instance v1alpha1.RpaasInstance
+				err := c.Get(context.TODO(), types.NamespacedName{Name: "my-instance-8", Namespace: "rpaasv2"}, &instance)
+				require.NoError(t, err)
+				require.Len(t, instance.Spec.TLS, 1)
+				assert.Regexp(t, `^my-instance-8-certs-`, instance.Spec.TLS[0].SecretName)
+			},
 		},
 
 		"replacing a cert-manager certificate by a manual one": {

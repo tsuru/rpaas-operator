@@ -964,6 +964,15 @@ func (m *k8sRpaasManager) DeleteCertificate(ctx context.Context, instanceName, n
 		return &ValidationError{Msg: fmt.Sprintf("certificate %q is managed by cert-manager: remove it using the cert-manager option", name)}
 	}
 
+	flavor, err := m.flavorWithCertManagerRequest(ctx, instance, name)
+	if err != nil {
+		return err
+	}
+
+	if flavor != "" {
+		return &ValidationError{Msg: fmt.Sprintf("certificate %q is managed by cert-manager through flavor %q: remove it from the flavor", name, flavor)}
+	}
+
 	exists, err := certificates.ManualCertificateExists(ctx, m.cli, instance, name)
 	if err != nil {
 		return err
